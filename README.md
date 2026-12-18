@@ -300,7 +300,7 @@ sha256sum -c checksums.txt
 unzip privacyfilter_0.3.5_linux_amd64.zip
 ```
 
-Releases are published for Linux only (amd64 and arm64). The archive contains
+Releases are published for Linux amd64 only. The archive contains
 exactly `privacyfilter.so`, mode `0755`, with a fixed ZIP timestamp. Release metadata also includes
 `release-manifest.json`, `NOTICE`, `LICENSE`, and `THIRD_PARTY_LICENSES.md`.
 
@@ -768,7 +768,7 @@ go test ./internal/privacyengine -run='^$' -fuzz='^FuzzNoPanic$' -fuzztime=15s
 go test . -run='^$' -fuzz='^FuzzStreamRestoreRandomSplits$' -fuzztime=15s
 ```
 
-The release workflow publishes exactly two targets: Linux amd64 and arm64.
+The release workflow publishes only Linux amd64 builds.
 macOS and Windows libraries are not built or released; build them from source
 if needed. It uses pinned Actions, refuses an existing
 Release, never uses `--clobber`, and verifies tag/version/main equality before
