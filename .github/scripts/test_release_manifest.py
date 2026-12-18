@@ -152,7 +152,7 @@ class ReleaseManifestTest(unittest.TestCase):
             manifest = json.loads(first_output.read_text(encoding="utf-8"))
             self.assertEqual(manifest["plugin"]["version"], version)
             self.assertEqual(manifest["source"]["commit"], revision)
-            self.assertEqual(len(manifest["builds"]), 5)
+            self.assertEqual(len(manifest["builds"]), len(MODULE.EXPECTED_TARGETS))
             self.assertEqual(len(manifest["documents"]), 3)
             self.assertEqual(manifest["embedded_rules"]["sha256"], MODULE.RULE_SHA256)
 

@@ -152,14 +152,14 @@ phone_regions: [CN]
 
 ## 安装
 
-把同一个不可变 Release 的全部 asset 下载到新目录，校验完整的九项 checksum 后，再解压目标 archive 中唯一的规范根目录库文件：
+把同一个不可变 Release 的全部 asset 下载到新目录，校验完整的七项 checksum 后，再解压目标 archive 中唯一的规范根目录库文件：
 
 ```bash
 sha256sum -c checksums.txt
 unzip privacyfilter_0.3.5_linux_amd64.zip
 ```
 
-Archive 恰好包含一个 `privacyfilter.so`（macOS 为 `.dylib`，Windows 为 `.dll`），mode 为 `0755`，ZIP 时间戳固定。Release 还包含 `release-manifest.json`、`NOTICE`、`LICENSE` 和 `THIRD_PARTY_LICENSES.md`。
+Release 只发布 Linux 版本（amd64 和 arm64）。Archive 恰好包含一个 `privacyfilter.so`，mode 为 `0755`，ZIP 时间戳固定。Release 还包含 `release-manifest.json`、`NOTICE`、`LICENSE` 和 `THIRD_PARTY_LICENSES.md`。
 
 只把校验过的库放入宿主 native plugin discovery 目录。不要复制本地开发 build 或历史遗留且被忽略的 `dist/privacyfilter.so`。Linux 上 Go shared library 使用 `DF_1_NODELETE` 加载，因此加载、替换或移除插件后都必须重启 CLIProxyAPI 进程。
 
@@ -442,7 +442,7 @@ go test ./internal/privacyengine -run='^$' -fuzz='^FuzzNoPanic$' -fuzztime=15s
 go test . -run='^$' -fuzz='^FuzzStreamRestoreRandomSplits$' -fuzztime=15s
 ```
 
-Release workflow 只发布五个平台：Linux amd64/arm64、Darwin amd64/arm64 和 Windows amd64。Workflow 使用 pinned Actions，拒绝覆盖已存在的 Release，不使用 `--clobber`，并在发布前校验 tag/version/main 完全一致。
+Release workflow 只发布两个平台：Linux amd64 和 arm64。macOS 和 Windows 库不再构建和发布，如有需要请从源码构建。Workflow 使用 pinned Actions，拒绝覆盖已存在的 Release，不使用 `--clobber`，并在发布前校验 tag/version/main 完全一致。
 
 ## 来源与许可证
 

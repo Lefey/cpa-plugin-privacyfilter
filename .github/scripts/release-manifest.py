@@ -15,11 +15,8 @@ RULE_SHA256 = "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf"
 ABI_VERSION = 1
 RPC_SCHEMA_VERSION = 2
 EXPECTED_TARGETS = (
-    ("darwin", "amd64", "dylib"),
-    ("darwin", "arm64", "dylib"),
     ("linux", "amd64", "so"),
     ("linux", "arm64", "so"),
-    ("windows", "amd64", "dll"),
 )
 DOCUMENTS = ("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md")
 SOURCE_GATES = (
@@ -114,7 +111,7 @@ def sha256_file(path: Path) -> str:
 
 
 def canonical_library(goos: str, extension: str) -> str:
-    expected = {"linux": "so", "darwin": "dylib", "windows": "dll"}
+    expected = {"linux": "so"}
     if expected.get(goos) != extension:
         raise SystemExit(f"invalid extension {extension!r} for {goos}")
     return f"{PLUGIN_ID}.{extension}"

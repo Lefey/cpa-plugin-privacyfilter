@@ -292,7 +292,7 @@ positive.
 ## Installation
 
 Download all assets from the same immutable Release into a fresh directory,
-verify the complete nine-entry checksum set, then extract the target archive's
+verify the complete seven-entry checksum set, then extract the target archive's
 one canonical root library:
 
 ```bash
@@ -300,8 +300,8 @@ sha256sum -c checksums.txt
 unzip privacyfilter_0.3.5_linux_amd64.zip
 ```
 
-The archive contains exactly `privacyfilter.so` (`.dylib` on macOS, `.dll` on
-Windows), mode `0755`, with a fixed ZIP timestamp. Release metadata also includes
+Releases are published for Linux only (amd64 and arm64). The archive contains
+exactly `privacyfilter.so`, mode `0755`, with a fixed ZIP timestamp. Release metadata also includes
 `release-manifest.json`, `NOTICE`, `LICENSE`, and `THIRD_PARTY_LICENSES.md`.
 
 Place only the verified library in the Host's native-plugin discovery directory.
@@ -768,8 +768,9 @@ go test ./internal/privacyengine -run='^$' -fuzz='^FuzzNoPanic$' -fuzztime=15s
 go test . -run='^$' -fuzz='^FuzzStreamRestoreRandomSplits$' -fuzztime=15s
 ```
 
-The release workflow publishes exactly five targets: Linux amd64/arm64, Darwin
-amd64/arm64, and Windows amd64. It uses pinned Actions, refuses an existing
+The release workflow publishes exactly two targets: Linux amd64 and arm64.
+macOS and Windows libraries are not built or released; build them from source
+if needed. It uses pinned Actions, refuses an existing
 Release, never uses `--clobber`, and verifies tag/version/main equality before
 publishing.
 

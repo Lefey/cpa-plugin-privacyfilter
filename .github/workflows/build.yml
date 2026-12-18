@@ -246,133 +246,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  build-native:
-    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-    needs: test
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: darwin
-            goarch: amd64
-            runner: macos-15-intel
-            extension: dylib
-          - goos: darwin
-            goarch: arm64
-            runner: macos-15
-            extension: dylib
-          - goos: windows
-            goarch: amd64
-            runner: windows-2025
-            extension: dll
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-
-      - name: Verify Windows C toolchain
-        if: matrix.goos == 'windows'
-        shell: pwsh
-        run: |
-          $toolchain = 'C:\mingw64\bin'
-          if (-not (Test-Path (Join-Path $toolchain 'gcc.exe'))) {
-            throw 'preinstalled MinGW-w64 GCC is unavailable'
-          }
-          & (Join-Path $toolchain 'gcc.exe') --version | Select-Object -First 1
-          $toolchain | Out-File -FilePath $env:GITHUB_PATH -Append
-
-      - name: Resolve build metadata
-        run: |
-          set -euo pipefail
-          SOURCE_VERSION="$(python -c 'import re; print(re.search(r"pluginVersion\s*=\s*\"([^\"]+)\"", open("main.go").read()).group(1))')"
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            test "${VERSION}" = "${SOURCE_VERSION}"
-          elif [[ "${SOURCE_VERSION}" == *-dev ]]; then
-            VERSION="${SOURCE_VERSION}.${GITHUB_SHA:0:12}"
-          else
-            VERSION="${SOURCE_VERSION}-dev.${GITHUB_SHA:0:12}"
-          fi
-          DIST_ROOT="${RUNNER_TEMP}"
-          if [[ '${{ matrix.goos }}' == 'windows' ]]; then
-            DIST_ROOT="$(cygpath -u "${RUNNER_TEMP}")"
-          fi
-          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
-          echo "ARCHIVE_NAME=${PLUGIN_ID}_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}.zip" >> "${GITHUB_ENV}"
-          echo "DIST_DIR=${DIST_ROOT}/privacyfilter-${{ matrix.goos }}-${{ matrix.goarch }}" >> "${GITHUB_ENV}"
-
-      - name: Build from protected source and verify unchanged
-        run: |
-          set -euo pipefail
-          mkdir -p "${DIST_DIR}"
-          while IFS= read -r -d '' path; do chmod a-w "./${path}"; done < <(git ls-files -z)
-          CGO_ENABLED=1 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
-            go build -trimpath -buildvcs=true -buildmode=c-shared \
-              -ldflags "-s -w -X main.pluginVersion=${VERSION} -X main.pluginRevision=${GITHUB_SHA}" \
-              -o "${DIST_DIR}/${PLUGIN_ID}.${{ matrix.extension }}" .
-          go version -m "${DIST_DIR}/${PLUGIN_ID}.${{ matrix.extension }}" | grep -F "vcs.revision=${GITHUB_SHA}" >/dev/null
-          go version -m "${DIST_DIR}/${PLUGIN_ID}.${{ matrix.extension }}" | grep -F 'vcs.modified=false' >/dev/null
-          test -z "$(git status --short --untracked-files=all)"
-
-      - name: Verify exact artifact registration
-        run: |
-          set -euo pipefail
-          python .github/scripts/verify-registration.py \
-            --library "${DIST_DIR}/${PLUGIN_ID}.${{ matrix.extension }}" --version "${VERSION}"
-          rm -f "${DIST_DIR}/${PLUGIN_ID}.h"
-
-      - name: Package exact release target
-        run: |
-          set -euo pipefail
-          go run ./.github/scripts/package-release.go \
-            -library "${DIST_DIR}/${PLUGIN_ID}.${{ matrix.extension }}" \
-            -archive "${DIST_DIR}/${ARCHIVE_NAME}" \
-            -checksum "${DIST_DIR}/${ARCHIVE_NAME}.sha256"
-
-      - name: Record release provenance
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          set -euo pipefail
-          python .github/scripts/release-manifest.py build \
-            --version "${VERSION}" --revision "${GITHUB_SHA}" \
-            --goos '${{ matrix.goos }}' --goarch '${{ matrix.goarch }}' \
-            --extension '${{ matrix.extension }}' \
-            --archive "${DIST_DIR}/${ARCHIVE_NAME}" \
-            --library "${DIST_DIR}/${PLUGIN_ID}.${{ matrix.extension }}" \
-            --go-version "$(go version)" \
-            --runner-image "${ImageOS:-unknown}:${ImageVersion:-unknown}" \
-            --builder-image "github-hosted:${ImageOS:-unknown}:${ImageVersion:-unknown}" \
-            --output "${DIST_DIR}/build-metadata_${{ matrix.goos }}_${{ matrix.goarch }}.json"
-
-      - name: Upload release target
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: |
-            ${{ runner.temp }}/privacyfilter-${{ matrix.goos }}-${{ matrix.goarch }}/${{ env.ARCHIVE_NAME }}
-            ${{ runner.temp }}/privacyfilter-${{ matrix.goos }}-${{ matrix.goarch }}/${{ env.ARCHIVE_NAME }}.sha256
-            ${{ runner.temp }}/privacyfilter-${{ matrix.goos }}-${{ matrix.goarch }}/build-metadata_${{ matrix.goos }}_${{ matrix.goarch }}.json
-          if-no-files-found: error
-          retention-days: 7
-
   official-host:
     name: Exact official Host integration
     needs: build-linux
@@ -431,7 +304,6 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - build-linux
-      - build-native
       - official-host
     runs-on: ubuntu-24.04
     concurrency:
@@ -486,7 +358,7 @@ jobs:
             cd dist
             sha256sum *.zip LICENSE NOTICE THIRD_PARTY_LICENSES.md release-manifest.json \
               | LC_ALL=C sort -k2 > checksums.txt
-            test "$(wc -l < checksums.txt | tr -d '[:space:]')" = 9
+            test "$(wc -l < checksums.txt | tr -d '[:space:]')" = 7
             sha256sum -c checksums.txt
           )
 
