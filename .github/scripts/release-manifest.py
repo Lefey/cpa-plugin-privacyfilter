@@ -16,7 +16,6 @@ ABI_VERSION = 1
 RPC_SCHEMA_VERSION = 2
 EXPECTED_TARGETS = (
     ("linux", "amd64", "so"),
-    ("linux", "arm64", "so"),
 )
 DOCUMENTS = ("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md")
 SOURCE_GATES = (

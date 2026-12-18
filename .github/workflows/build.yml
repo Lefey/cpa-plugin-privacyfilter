@@ -122,8 +122,6 @@ jobs:
         include:
           - goarch: amd64
             runner: ubuntu-24.04
-          - goarch: arm64
-            runner: ubuntu-24.04-arm
     defaults:
       run:
         shell: bash
@@ -191,7 +189,6 @@ jobs:
           rm -f "${DIST_DIR}/${PLUGIN_ID}.h" "${DIST_DIR}/native-abi-harness"
 
       - name: Record official Host candidate identity
-        if: matrix.goarch == 'amd64'
         run: |
           set -euo pipefail
           printf '%s\n' "${VERSION}" > "${DIST_DIR}/candidate-version.txt"
@@ -200,7 +197,6 @@ jobs:
             > "${DIST_DIR}/candidate-sha256.txt"
 
       - name: Upload official Host candidate
-        if: matrix.goarch == 'amd64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: official-host-candidate-linux-amd64
@@ -358,7 +354,7 @@ jobs:
             cd dist
             sha256sum *.zip LICENSE NOTICE THIRD_PARTY_LICENSES.md release-manifest.json \
               | LC_ALL=C sort -k2 > checksums.txt
-            test "$(wc -l < checksums.txt | tr -d '[:space:]')" = 7
+            test "$(wc -l < checksums.txt | tr -d '[:space:]')" = 5
             sha256sum -c checksums.txt
           )
 
