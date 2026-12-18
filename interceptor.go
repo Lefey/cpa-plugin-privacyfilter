@@ -190,6 +190,15 @@ func failureLogFields(sourceFormat string, err error) log.Fields {
 		"reason":        failureReason(err),
 	}
 	category, count, paths := failureDiagnostic(err)
+	var unsupported *unsupportedRequestShapeError
+	if errors.As(err, &unsupported) {
+		if reasons := unsupported.reasonSummary(); reasons != "" {
+			fields["issue_reasons"] = reasons
+		}
+		if len(unsupported.fields) > 0 {
+			fields["issue_fields"] = strings.Join(unsupported.fields, ",")
+		}
+	}
 	if category != "" {
 		fields["issue_category"] = category
 	}
@@ -250,6 +259,16 @@ func safeDiagnosticPaths(paths []payload.Path) []string {
 }
 
 func safeDiagnosticPath(path payload.Path) string {
+	return renderDiagnosticPath(path, false)
+}
+
+// safeDiagnosticFieldPath renders a path with every array index generalized
+// to [*], so issues in sibling elements collapse into one field.
+func safeDiagnosticFieldPath(path payload.Path) string {
+	return renderDiagnosticPath(path, true)
+}
+
+func renderDiagnosticPath(path payload.Path, generalize bool) string {
 	const maxSegments = 32
 	var out strings.Builder
 	out.WriteByte('$')
@@ -268,6 +287,10 @@ func safeDiagnosticPath(path payload.Path) string {
 			continue
 		}
 		if arrayIndex, ok := segment.IndexValue(); ok {
+			if generalize {
+				out.WriteString("[*]")
+				continue
+			}
 			out.WriteByte('[')
 			out.WriteString(strconv.Itoa(arrayIndex))
 			out.WriteByte(']')
@@ -278,21 +301,66 @@ func safeDiagnosticPath(path payload.Path) string {
 	return out.String()
 }
 
-func safeDiagnosticKey(key string) bool {
-	switch key {
-	case "messages", "message", "content", "role", "type", "text", "input", "output",
-		"reasoning", "reasoning_content", "reasoning_details", "summary", "data", "signature",
-		"encrypted_content", "format", "index", "id", "call_id", "tool_call_id", "name",
-		"namespace", "status", "arguments", "function_call", "function_call_output", "tool_calls",
-		"function", "custom_tool_call", "custom_tool_call_output", "additional_tools", "tools",
-		"client_metadata", "x-codex-turn-metadata", "instructions", "prompt", "variables",
-		"description", "parameters", "properties", "items", "schema", "input_schema", "output_schema",
-		"system", "system_instruction", "parts", "contents", "candidates", "steps", "result",
-		"action", "command", "environment", "code", "logs", "annotations", "metadata":
-		return true
-	default:
-		return false
+// reasonSummary renders the per-category issue counts in a fixed order.
+func (e *unsupportedRequestShapeError) reasonSummary() string {
+	var parts []string
+	for _, reason := range []walker.UnsupportedReason{
+		walker.UnsupportedNoDisposition, walker.UnsupportedUnknownType, walker.UnsupportedNotAdmitted,
+	} {
+		if count := e.reasons[reason]; count > 0 {
+			parts = append(parts, string(reason)+"="+strconv.Itoa(count))
+		}
 	}
+	return strings.Join(parts, ",")
+}
+
+// safeDiagnosticKey admits only member names defined by the supported request
+// protocols. Any other key (a tool argument name, a user-defined map key) is
+// logged as <redacted>, so diagnostics never carry request-chosen text. The
+// vocabulary is fixed at build time; it contains no values.
+func safeDiagnosticKey(key string) bool {
+	_, ok := diagnosticProtocolKeys[key]
+	return ok
+}
+
+var diagnosticProtocolKeys = setOfKeys(
+	// Shared request vocabulary.
+	"messages", "message", "content", "role", "type", "text", "input", "output",
+	"reasoning", "reasoning_content", "reasoning_details", "summary", "data", "signature",
+	"encrypted_content", "format", "index", "id", "call_id", "tool_call_id", "name",
+	"namespace", "status", "arguments", "function_call", "function_call_output", "tool_calls",
+	"function", "custom_tool_call", "custom_tool_call_output", "additional_tools", "tools",
+	"client_metadata", "x-codex-turn-metadata", "instructions", "prompt", "variables",
+	"description", "parameters", "properties", "items", "schema", "input_schema", "output_schema",
+	"system", "system_instruction", "parts", "contents", "candidates", "steps", "result",
+	"action", "command", "environment", "code", "logs", "annotations", "metadata",
+	// Anthropic Messages request members.
+	"model", "max_tokens", "stream", "thinking", "tool_choice", "stop_sequences", "temperature",
+	"top_k", "top_p", "service_tier", "container", "inference_geo", "context_management",
+	"mcp_servers", "output_config", "effort", "timing", "now", "clear_at", "cache_control",
+	"ttl", "scope", "citations", "source", "media_type", "url", "file_id", "title", "context",
+	"tool_use_id", "toolset_name", "caller", "is_error", "strict", "defer_loading",
+	"tool_name", "tool", "definition", "server_name", "thread", "previous_message_id",
+	"diagnostics", "edits", "keep", "display", "user_id",
+	// Claude Code auto mode server-side review (dangerous-tool-use beta).
+	"safeguards", "classifier_context", "v", "permission_mode", "platform", "prior_turn_context",
+	"tool_use_ids", "git_state", "branch", "default_branch", "cwd", "root", "visibility",
+	"origin", "push_remote", "remotes", "remote", "host", "visibility_cache", "home_dir",
+	"live_cwd", "user_identity", "rule_roots", "trusted_directories", "primary", "path",
+	"resolved", "block_reads_outside_working_directories", "rules", "allow", "ask", "deny",
+	"rule", "pattern", "auto_mode", "soft_deny", "hard_deny", "text_provenance",
+	"classifier_facts", "events", "chrome_navigation", "tabs", "mcp_allow_rules_exact",
+	"artifact_consent_holdback", "case_insensitive_paths", "classify_all_shell",
+	"is_remote_mode", "restricted", "has_home_dir", "forward_user_identity",
+	"deny_rules", "deny_rules_digest", "skipped_calls", "refused_calls", "porcelain",
+)
+
+func setOfKeys(keys ...string) map[string]struct{} {
+	set := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		set[key] = struct{}{}
+	}
+	return set
 }
 
 func failureReason(err error) string {
