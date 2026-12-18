@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	pluginVersion  = "0.4.1"
+	pluginVersion  = "0.4.2"
 	pluginRevision = "unknown"
 )
 
