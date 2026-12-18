@@ -111,7 +111,25 @@ type UnsupportedShape struct {
 	Protocol Protocol
 	Path     payload.Path
 	Detail   string
+	// Reason is a fixed, value-free category safe to log. Detail can quote
+	// request text and must not be logged.
+	Reason UnsupportedReason
 }
+
+// UnsupportedReason classifies an UnsupportedShape without request content.
+type UnsupportedReason string
+
+const (
+	// UnsupportedNoDisposition is a string no protocol rule selected, protected,
+	// or rejected: usually a field the walker does not know yet.
+	UnsupportedNoDisposition UnsupportedReason = "no_disposition"
+	// UnsupportedUnknownType is a known container whose type/role discriminator
+	// carries a value the walker does not admit.
+	UnsupportedUnknownType UnsupportedReason = "unknown_type"
+	// UnsupportedNotAdmitted is a recognized construct rejected by policy or a
+	// malformed element (for example a non-object array element).
+	UnsupportedNotAdmitted UnsupportedReason = "not_admitted"
+)
 
 func (s UnsupportedShape) Error() string {
 	return fmt.Sprintf("walker: unsupported %s shape at %s: %s", s.Protocol, s.Path, s.Detail)

@@ -30,12 +30,26 @@
 |---|---|---|
 | `openai` | Chat Completions | 消息文本、多段文本、旧版/新版函数参数、tool role 输出、函数描述和参数 schema；经校验的 OpenRouter `reasoning`/`reasoning_content`/`reasoning_details` replay 保持不透明且字节不变 |
 | `openai-response` | Responses | instructions、input/replay 文本、prompt variables、Responses Lite `additional_tools`、function/custom/namespace/tool-search/web-search 定义、当前工具历史、函数描述、输入/输出 schema、text-format schema，以及编码的 Codex turn metadata |
-| `claude` | Anthropic Messages | 顶层 system、消息文本、`tool_use.input`、字符串/结构化 `tool_result.content`、工具描述和 input schema |
+| `claude` | Anthropic Messages | 顶层 system、消息文本（包括对话中途的 `role: "system"` 条目）、`tool_use.input`、字符串/结构化 `tool_result.content`、工具描述和 input schema（根 `tools` 与内联 `tool_addition` 块），以及 auto mode 的 `safeguards[].classifier_context` 数据（见下文） |
 | `gemini` | Gemini GenerateContent | system/content 文本、函数参数/结果、可执行代码/结果、display name、函数描述和参数/响应 schema |
 | `interactions` | Interactions | system instruction、嵌套 input/steps/content、函数输入/输出、工具描述和 schema |
 | `gemini-cli` | Interactions 兼容别名 | 与 `interactions` 相同 |
 
 已知控制和完整性字段保持不透明，包括 model/role/type discriminator、工具名称和 ID、call ID、status、签名、加密 reasoning、经校验的 provider reasoning replay（`reasoning`、`reasoning_content` 以及 `reasoning.text`/`reasoning.summary`/`reasoning.encrypted` detail union）、二进制/base64 数据、明确定义的 URL/文件引用，以及 Codex `client_metadata` 的已知扁平传输/会话值。编码的 `x-codex-turn-metadata` 对象和新增的未知 metadata 会递归检查，而不会仅因客户端增加 telemetry 字段就返回兼容性 422；已知扁平传输 ID 保持不透明。不支持的 Responses 根级工具类型仍会被拒绝，而不是作为不透明对象转发。
+
+### Claude Code auto mode 服务端审查
+
+Claude Code 的 auto mode 会请求 Messages API 在服务端审查危险工具调用：请求携带 `anthropic-beta: dangerous-tool-use-2026-09-03` 和顶层 `safeguards` 数组，响应返回按 tool-use ID 索引的 `safeguard_results`。如果网关拒绝或改动这一对字段，Claude Code 会在本次会话中关闭服务端审查（`/status` → **Auto mode server**）。
+
+插件不会把 `safeguards` 整体当作不透明数据转发。在 `safeguards[].classifier_context` 中：
+
+- 审查控制值保持字节不变：条目 `type`（只接受 `dangerous_tool_use`）、版本 `v`、布尔标志，以及取已知值时的 `permission_mode`/`platform`（其他值会被检查而不是被信任）；
+- `prior_turn_context[].tool_use_ids` 保持字节不变，保证审查结果仍能与 `tool_use.id`/`tool_result.tool_use_id` 对应；
+- 其余内容都是分类器数据，按对话文本检查：工作目录、`user_identity`、`git_state`、`rule_roots`、`trusted_directories`、权限 `rules`、从 `settings.autoMode` 复制的 `auto_mode` 文本（可能包含凭证）、`classifier_facts`、`text_provenance`、`events`、`chrome_navigation`、`mcp_allow_rules_exact`，以及嵌套的 `prior_turn_context[].context`。
+
+同一个秘密同时出现在对话和分类器上下文中时，两处会替换为同一个 token。`safeguards` 中其他携带字符串的成员仍会 fail closed 返回 422。请求头不会被修改；tokenize 模式的响应还原只改写形如 token 的字符串值，因此流式和非流式响应中的 `safeguard_results`、tool-use ID 和 thinking 签名都原样送达。
+
+同时支持相关的 Claude Code 请求成员：消息级 `output_config`（`effort`、`timing.now`）和 `clear_at`、消息级 `cache_control` 及其 `scope`、`tool_reference` 工具搜索结果、`tool_addition`/`tool_removal` 块、advisor 工具的 `model`，以及根级 `thread` 和 `diagnostics` 对象。
 
 ### 结构化凭证字段
 
@@ -132,7 +146,7 @@ phone_regions: [CN]
 
 - 支持 native plugin ABI 1 的官方 CLIProxyAPI build。完整 fail-closed 行为要求宿主 RPC schema 不低于 2；插件会协商 schema 2。在 schema-1 宿主上，配置 `on_error: block` 或任意 `block_rule_ids` 都会导致注册失败。
 - `mode: tokenize` 会额外注册 response 和 stream-chunk interceptor，并协商宿主 RPC schema 5，使宿主不再随每个流式 chunk 重发请求体和 chunk 历史。在较旧的宿主上仍可工作（按协商到的 schema），但每个 chunk 都带有这部分开销。其他模式的注册内容不变。
-- 插件使用 CLIProxyAPI SDK v7.2.157 编译。Release 必须在 manifest 中记录隔离集成 gate 使用的官方 Host image 和精确 digest，否则不得发布。
+- 插件使用 CLIProxyAPI SDK v7.2.157 编译，可直接运行在 CLIProxyAPI v8.1.31 上：native ABI 1 未变，v8 Host 接受 schema 2 和 5，并且对 schema 7 以下的插件仍然传递请求体、响应体和流式 chunk。Release 必须在 manifest 中记录隔离集成 gate 使用的官方 Host image 和精确 digest，否则不得发布。
 - 从源码构建需要 Go 1.26 和 CGO。
 - 对应目标平台的原生 C 工具链。
 
@@ -378,6 +392,8 @@ tokenize:
 | Native admission 饱和、deadline、插件不可用/正在 quiesce、panic 或内部失败 | 503 |
 
 错误体使用对应协议的通用 envelope，不包含命中的请求值。
+
+`unsupported_shape` 拦截会记录不含值的诊断信息，便于运维人员识别新的协议字段：`issue_paths`（最多 4 条精确路径）、`issue_fields`（所有问题中最多 8 条去重路径，数组下标归一为 `[*]`）、`issue_reasons`（按固定类别计数：`no_disposition`、`unknown_type`、`not_admitted`）。只有属于固定协议词表的键（如 `safeguards`、`classifier_context`、`output_config`）会原样输出，其他键一律显示为 `<redacted>`，值永远不会出现。
 
 ## 信任边界与限制
 

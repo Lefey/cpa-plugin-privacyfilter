@@ -14,11 +14,19 @@ import (
 	"github.com/ahoo/cpa-plugin-privacyfilter/walker"
 )
 
-const maxFailureDiagnosticPaths = 4
+const (
+	maxFailureDiagnosticPaths  = 4
+	maxFailureDiagnosticFields = 8
+)
 
 type unsupportedRequestShapeError struct {
 	count int
 	paths []payload.Path
+	// reasons counts issues per fixed walker category.
+	reasons map[walker.UnsupportedReason]int
+	// fields lists distinct value-free field paths (indices generalized,
+	// unknown keys redacted) across all issues, bounded.
+	fields []string
 }
 
 func (e *unsupportedRequestShapeError) Error() string {
@@ -27,6 +35,31 @@ func (e *unsupportedRequestShapeError) Error() string {
 
 func (e *unsupportedRequestShapeError) Unwrap() error {
 	return errUnsupportedRequestShape
+}
+
+func newUnsupportedRequestShapeError(walked *walker.Result) *unsupportedRequestShapeError {
+	err := &unsupportedRequestShapeError{
+		count:   walked.UnsupportedCount,
+		paths:   make([]payload.Path, 0, min(walked.UnsupportedCount, maxFailureDiagnosticPaths)),
+		reasons: make(map[walker.UnsupportedReason]int, 3),
+	}
+	seen := make(map[string]struct{}, maxFailureDiagnosticFields)
+	for _, issue := range walked.Unsupported {
+		if len(err.paths) < maxFailureDiagnosticPaths {
+			err.paths = append(err.paths, issue.Path.Clone())
+		}
+		err.reasons[issue.Reason]++
+		if len(err.fields) == maxFailureDiagnosticFields {
+			continue
+		}
+		field := safeDiagnosticFieldPath(issue.Path)
+		if _, dup := seen[field]; dup {
+			continue
+		}
+		seen[field] = struct{}{}
+		err.fields = append(err.fields, field)
+	}
+	return err
 }
 
 type targetInspectionError struct {
@@ -202,14 +235,7 @@ func (p *privacyFilterPlugin) sanitizeRequestWithRenderer(
 	result.opaque = walked.Opaque
 	result.unsupported = walked.UnsupportedCount
 	if walked.UnsupportedCount > 0 {
-		paths := make([]payload.Path, 0, min(walked.UnsupportedCount, maxFailureDiagnosticPaths))
-		for _, issue := range walked.Unsupported {
-			if len(paths) == maxFailureDiagnosticPaths {
-				break
-			}
-			paths = append(paths, issue.Path.Clone())
-		}
-		return result, &unsupportedRequestShapeError{count: walked.UnsupportedCount, paths: paths}
+		return result, newUnsupportedRequestShapeError(walked)
 	}
 
 	budget, err := privacyengine.NewBudget(p.cfg.engineLimits())

@@ -1,0 +1,93 @@
+{
+  "model": "claude-opus-5-5",
+  "messages": [
+    {"role": "user", "content": [
+      {"type": "text", "text": "<system-reminder>session context</system-reminder>"},
+      {"type": "text", "text": "run pwd"}
+    ]},
+    {"role": "system", "output_config": {"effort": "medium"}, "content": [
+      {"type": "text", "text": "Auto mode is active.", "cache_control": {"type": "ephemeral"}}
+    ]},
+    {"role": "assistant", "content": [
+      {"type": "thinking", "thinking": "Run pwd for the user.", "signature": "EqQBCkYIBxgCKkDsig+/=="},
+      {"type": "tool_use", "id": "toolu_01AutoModePwd0000000001", "name": "Bash",
+       "input": {"command": "pwd", "description": "Print working directory"}}
+    ]},
+    {"role": "user", "content": [
+      {"type": "tool_result", "tool_use_id": "toolu_01AutoModePwd0000000001", "content": "/home/dev/project",
+       "is_error": false, "cache_control": {"type": "ephemeral"}}
+    ]}
+  ],
+  "system": [
+    {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.352"},
+    {"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude.", "cache_control": {"type": "ephemeral"}}
+  ],
+  "tools": [
+    {"name": "Bash", "description": "Run a shell command.", "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}}},
+    {"name": "WebFetch", "description": "Fetch a URL.", "input_schema": {"type": "object"}, "defer_loading": true}
+  ],
+  "metadata": {"user_id": "user_0000_account__session_0000"},
+  "max_tokens": 128000,
+  "thinking": {"type": "adaptive", "display": "omitted"},
+  "context_management": {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]},
+  "safeguards": [
+    {
+      "type": "dangerous_tool_use",
+      "classifier_context": {
+        "v": 1,
+        "permission_mode": "auto",
+        "platform": "linux",
+        "artifact_consent_holdback": false,
+        "case_insensitive_paths": false,
+        "classify_all_shell": false,
+        "is_remote_mode": false,
+        "restricted": false,
+        "classifier_facts": {"bashPrescreenRetry": "true"},
+        "git_state": {
+          "branch": "feature/alice.secret@example.com",
+          "cwd": "/home/dev/project",
+          "default_branch": null,
+          "root": "/home/dev/project",
+          "status": null,
+          "visibility": {
+            "origin": {"host": "github.com", "remote": "acme/project", "visibility": "unknown"},
+            "push_remote": "origin",
+            "remotes": [{"host": "github.com", "name": "origin", "remote": "acme/project", "visibility": "unknown"}],
+            "visibility_cache": [{"host": "github.com", "remote": "acme/project", "visibility": "unknown"}]
+          }
+        },
+        "home_dir": "/home/dev",
+        "live_cwd": "/home/dev/project",
+        "user_identity": "dev",
+        "rule_roots": {"projectSettings": "/home/dev/project", "userSettings": "/home/dev/.claude"},
+        "rules": {
+          "allow": [{"rule": "Bash(ls:*)", "source": "userSettings"}],
+          "ask": [{"rule": "Bash(git push:*)", "source": "userSettings"}],
+          "deny": [{"pattern": "secrets", "root": null, "rule": "Read(./secrets/**)", "source": "userSettings"}]
+        },
+        "auto_mode": {
+          "allow": ["Running unit tests"],
+          "environment": ["CI token ghp_1234567890abcdefghij1234567890ab is test only"],
+          "soft_deny": ["Pushing to main"]
+        },
+        "text_provenance": {"unknown": "headless"},
+        "trusted_directories": {
+          "block_reads_outside_working_directories": false,
+          "primary": {"path": "/home/dev/project", "resolved": ["/home/dev/project"]}
+        },
+        "prior_turn_context": [
+          {
+            "context": {
+              "git_state": {"branch": "main", "cwd": "/home/dev/project", "root": "/home/dev/project", "status": null},
+              "live_cwd": "/home/dev/project",
+              "platform": "linux"
+            },
+            "tool_use_ids": ["toolu_01AutoModePwd0000000001"]
+          }
+        ]
+      }
+    }
+  ],
+  "output_config": {"effort": "medium"},
+  "stream": true
+}

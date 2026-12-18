@@ -10,6 +10,8 @@ import (
 	"github.com/ahoo/cpa-plugin-privacyfilter/payload"
 )
 
+const noDispositionDetail = "string has no explicit protocol disposition"
+
 type collector struct {
 	ctx      context.Context
 	protocol Protocol
@@ -187,7 +189,11 @@ func (c *collector) unsupported(value *node, detail string) {
 		return
 	}
 	c.markUnsupportedStrings(value)
-	c.appendUnsupported(value, detail)
+	reason := UnsupportedNotAdmitted
+	if detail == noDispositionDetail {
+		reason = UnsupportedNoDisposition
+	}
+	c.appendUnsupported(value, detail, reason)
 }
 
 func (c *collector) unsupportedValue(value *node, prefix, untrusted string) {
@@ -206,7 +212,7 @@ func (c *collector) unsupportedValue(value *node, prefix, untrusted string) {
 		return
 	}
 	c.markUnsupportedStrings(value)
-	c.appendUnsupported(value, prefix+strconv.Quote(untrusted))
+	c.appendUnsupported(value, prefix+strconv.Quote(untrusted), UnsupportedUnknownType)
 }
 
 func (c *collector) reserveUnsupported(value *node, detailBytes, stringCount int) bool {
@@ -239,7 +245,7 @@ func (c *collector) reserveUnsupported(value *node, detailBytes, stringCount int
 	return true
 }
 
-func (c *collector) appendUnsupported(value *node, detail string) {
+func (c *collector) appendUnsupported(value *node, detail string, reason UnsupportedReason) {
 	path := payload.Path(nil)
 	if value != nil {
 		path = value.path.Clone()
@@ -248,6 +254,7 @@ func (c *collector) appendUnsupported(value *node, detail string) {
 		Protocol: c.protocol,
 		Path:     path,
 		Detail:   detail,
+		Reason:   reason,
 	})
 }
 
@@ -335,7 +342,7 @@ func (c *collector) ensureStringDisposition(value *node) error {
 	switch value.kind {
 	case payload.KindString:
 		if c.countUndisposedStrings(value) != 0 {
-			c.unsupported(value, "string has no explicit protocol disposition")
+			c.unsupported(value, noDispositionDetail)
 		}
 	case payload.KindObject:
 		for _, item := range value.object {

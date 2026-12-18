@@ -9,7 +9,7 @@ var claudeRootControlFields = []string{
 }
 
 func walkClaude(c *collector, root *node) error {
-	if err := c.unique(root, "system", "messages", "tools"); err != nil {
+	if err := c.unique(root, "system", "messages", "tools", "safeguards", "thread", "diagnostics"); err != nil {
 		return err
 	}
 	if err := c.markFields(root, claudeRootControlFields...); err != nil {
@@ -33,7 +33,16 @@ func walkClaude(c *collector, root *node) error {
 			return err
 		}
 	}
-	return walkClaudeToolDefinitions(c, root)
+	if err = walkClaudeToolDefinitions(c, root); err != nil {
+		return err
+	}
+	if err = walkClaudeThread(c, root); err != nil {
+		return err
+	}
+	if err = walkClaudeDiagnostics(c, root); err != nil {
+		return err
+	}
+	return walkClaudeSafeguards(c, root)
 }
 
 func walkClaudeToolDefinitions(c *collector, root *node) error {
@@ -45,36 +54,46 @@ func walkClaudeToolDefinitions(c *collector, root *node) error {
 		return c.shape(tools, "array", "tools")
 	}
 	for _, tool := range tools.array {
-		if tool.kind != payload.KindObject {
-			c.unsupported(tool, "tool definition is not an object")
-			continue
-		}
-		if err = c.unique(tool, "type", "name", "description", "input_schema", "cache_control", "strict", "defer_loading"); err != nil {
-			return err
-		}
-		typeNode, hasType, fieldErr := c.stringField(tool, "type", false)
-		if fieldErr != nil {
-			return fieldErr
-		}
-		if hasType {
-			if err = c.markOpaque(typeNode); err != nil {
-				return err
-			}
-		}
-		if err = c.markOpaqueStringField(tool, "name", true, false); err != nil {
-			return err
-		}
-		if err = c.addStringField(tool, "description", false, true, ScopeSystem, TargetKindNaturalText); err != nil {
-			return err
-		}
-		if err = c.walkStringObjectField(tool, "input_schema", !hasType, false, ScopeSystem); err != nil {
-			return err
-		}
-		if err = walkClaudeCacheControl(c, tool); err != nil {
+		if err = walkClaudeToolDefinition(c, tool); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// walkClaudeToolDefinition walks one tool definition, either from the root
+// tools array or carried inline by a tool_addition content block.
+func walkClaudeToolDefinition(c *collector, tool *node) error {
+	if tool.kind != payload.KindObject {
+		c.unsupported(tool, "tool definition is not an object")
+		return nil
+	}
+	if err := c.unique(tool, "type", "name", "description", "input_schema", "cache_control", "strict", "defer_loading", "model"); err != nil {
+		return err
+	}
+	typeNode, hasType, err := c.stringField(tool, "type", false)
+	if err != nil {
+		return err
+	}
+	if hasType {
+		if err = c.markOpaque(typeNode); err != nil {
+			return err
+		}
+		// Server and advisor tools name the model that serves them.
+		if err = c.markOpaqueStringField(tool, "model", false, true); err != nil {
+			return err
+		}
+	}
+	if err = c.markOpaqueStringField(tool, "name", true, false); err != nil {
+		return err
+	}
+	if err = c.addStringField(tool, "description", false, true, ScopeSystem, TargetKindNaturalText); err != nil {
+		return err
+	}
+	if err = c.walkStringObjectField(tool, "input_schema", !hasType, false, ScopeSystem); err != nil {
+		return err
+	}
+	return walkClaudeCacheControl(c, tool)
 }
 
 func walkClaudeCacheControl(c *collector, object *node) error {
@@ -85,10 +104,13 @@ func walkClaudeCacheControl(c *collector, object *node) error {
 	if cacheControl.kind != payload.KindObject {
 		return c.shape(cacheControl, "object or null", "cache_control")
 	}
-	if err = c.unique(cacheControl, "type", "ttl"); err != nil {
+	if err = c.unique(cacheControl, "type", "ttl", "scope"); err != nil {
 		return err
 	}
 	if err = c.markOpaqueStringField(cacheControl, "type", true, false); err != nil {
+		return err
+	}
+	if err = c.markOpaqueStringField(cacheControl, "scope", false, true); err != nil {
 		return err
 	}
 	return c.markOpaqueStringField(cacheControl, "ttl", false, true)
@@ -182,13 +204,22 @@ func walkClaudeMessage(c *collector, message *node) error {
 	if message.kind != payload.KindObject {
 		return c.shape(message, "object", "messages element")
 	}
-	if err := c.unique(message, "role", "content", "id", "name", "signature"); err != nil {
+	if err := c.unique(message, "role", "content", "id", "name", "signature", "output_config", "cache_control", "clear_at"); err != nil {
+		return err
+	}
+	if err := c.enumOrInspectField(message, "clear_at", claudeClearAtValues); err != nil {
 		return err
 	}
 	for _, key := range []string{"id", "name", "signature"} {
 		if err := c.markOpaqueStringField(message, key, false, true); err != nil {
 			return err
 		}
+	}
+	if err := walkClaudeCacheControl(c, message); err != nil {
+		return err
+	}
+	if err := walkClaudeMessageOutputConfig(c, message); err != nil {
+		return err
 	}
 	roleNode, _, err := c.stringField(message, "role", true)
 	if err != nil {
@@ -224,6 +255,45 @@ func walkClaudeMessage(c *collector, message *node) error {
 	}
 }
 
+// claudeEffortLevels are the per-turn effort values Claude Code sends on
+// role "system" entries (per-turn-control beta).
+var claudeEffortLevels = setOf("low", "medium", "high", "xhigh", "max")
+
+// claudeClearAtValues are the points at which a mid-conversation system entry
+// expires (mid-conversation-system-clear-at beta).
+var claudeClearAtValues = setOf("next_user_message")
+
+// walkClaudeMessageOutputConfig admits the per-turn output_config that pairs
+// with the per-turn-control beta. Only effort is a known member; any other
+// string member has no disposition and keeps the request unsupported.
+func walkClaudeMessageOutputConfig(c *collector, message *node) error {
+	config, present, err := c.field(message, "output_config")
+	if err != nil || !present || config.kind == payload.KindNull {
+		return err
+	}
+	if config.kind != payload.KindObject {
+		return c.shape(config, "object or null", "message output_config")
+	}
+	if err = c.unique(config, "effort", "timing"); err != nil {
+		return err
+	}
+	if err = c.enumOrInspectField(config, "effort", claudeEffortLevels); err != nil {
+		return err
+	}
+	timing, present, err := c.field(config, "timing")
+	if err != nil || !present || timing.kind == payload.KindNull {
+		return err
+	}
+	if timing.kind != payload.KindObject {
+		return c.shape(timing, "object or null", "message output_config timing")
+	}
+	if err = c.unique(timing, "now"); err != nil {
+		return err
+	}
+	// The wall-clock timestamp is ordinary data: inspected, never trusted.
+	return c.addStringField(timing, "now", false, true, ScopeSystem, TargetKindJSONValue)
+}
+
 func walkClaudeContentBlock(c *collector, block *node, messageScope Scope) error {
 	if block.kind != payload.KindObject {
 		c.unsupported(block, "content array element is not an object")
@@ -233,7 +303,7 @@ func walkClaudeContentBlock(c *collector, block *node, messageScope Scope) error
 		block,
 		"type", "text", "input", "content", "source", "context", "title", "thinking", "data",
 		"signature", "id", "name", "tool_use_id", "toolset_name", "cache_control", "citations",
-		"caller", "is_error",
+		"caller", "is_error", "tool",
 	); err != nil {
 		return err
 	}
@@ -320,6 +390,11 @@ func walkClaudeContentBlock(c *collector, block *node, messageScope Scope) error
 		return walkClaudeOpaqueSource(c, block)
 	case "document":
 		return walkClaudeDocument(c, block, messageScope)
+	case "tool_addition", "tool_removal":
+		if err = walkClaudeCacheControl(c, block); err != nil {
+			return err
+		}
+		return walkClaudeToolChange(c, block, blockType == "tool_removal")
 	default:
 		c.unsupportedValue(block, "unknown content block type ", blockType)
 		return nil
@@ -386,6 +461,17 @@ func walkClaudeToolResult(c *collector, value *node) error {
 				}
 			case "redacted_thinking":
 				if err = c.markOpaqueStringField(item, "data", true, false); err != nil {
+					return err
+				}
+			case "tool_reference":
+				// Tool search returns references to deferred tool definitions.
+				if err = c.unique(item, "type", "tool_name", "cache_control"); err != nil {
+					return err
+				}
+				if err = walkClaudeCacheControl(c, item); err != nil {
+					return err
+				}
+				if err = c.markOpaqueStringField(item, "tool_name", true, false); err != nil {
 					return err
 				}
 			default:
@@ -500,4 +586,108 @@ func walkClaudeDocument(c *collector, block *node, scope Scope) error {
 		c.unsupportedValue(source, "unknown document source type ", typeNode.token.Value)
 		return nil
 	}
+}
+
+// walkClaudeToolChange walks the inline tool changes Claude Code sends inside
+// role "system" entries (inline-tools beta). An added definition is walked
+// like a root tool definition; references only name tools and stay exact.
+func walkClaudeToolChange(c *collector, block *node, removal bool) error {
+	tool, present, err := c.field(block, "tool")
+	if err != nil {
+		return err
+	}
+	if !present {
+		return c.missing(block, "tool", "object")
+	}
+	if tool.kind == payload.KindString && removal {
+		return c.markOpaque(tool)
+	}
+	if tool.kind != payload.KindObject {
+		return c.shape(tool, "object", "tool change")
+	}
+	if err = c.unique(tool, "type", "definition", "server_name", "name"); err != nil {
+		return err
+	}
+	typeNode, hasType, err := c.stringField(tool, "type", false)
+	if err != nil {
+		return err
+	}
+	toolType := "tool_definition"
+	if hasType {
+		toolType = typeNode.token.Value
+	}
+	switch toolType {
+	case "tool_definition":
+		if removal {
+			c.unsupported(tool, "tool removal carries a definition")
+			return nil
+		}
+		if hasType {
+			if err = c.markOpaque(typeNode); err != nil {
+				return err
+			}
+		}
+		definition, _, fieldErr := c.objectField(tool, "definition", true)
+		if fieldErr != nil {
+			return fieldErr
+		}
+		return walkClaudeToolDefinition(c, definition)
+	case "mcp_tool_reference", "mcp_toolset_reference":
+		if err = c.markOpaque(typeNode); err != nil {
+			return err
+		}
+		if err = c.markOpaqueStringField(tool, "server_name", true, false); err != nil {
+			return err
+		}
+		return c.markOpaqueStringField(tool, "name", toolType == "mcp_tool_reference", false)
+	default:
+		c.unsupportedValue(tool, "unknown tool change type ", toolType)
+		return nil
+	}
+}
+
+// walkClaudeThread admits the message-threads control object.
+func walkClaudeThread(c *collector, root *node) error {
+	thread, present, err := c.field(root, "thread")
+	if err != nil || !present || thread.kind == payload.KindNull {
+		return err
+	}
+	if thread.kind != payload.KindObject {
+		return c.shape(thread, "object or null", "thread")
+	}
+	if err = c.unique(thread, "type", "previous_message_id"); err != nil {
+		return err
+	}
+	typeNode, hasType, err := c.stringField(thread, "type", false)
+	if err != nil {
+		return err
+	}
+	if hasType {
+		switch typeNode.token.Value {
+		case "create", "continue":
+			if err = c.markOpaque(typeNode); err != nil {
+				return err
+			}
+		default:
+			c.unsupportedValue(thread, "unknown thread type ", typeNode.token.Value)
+			return nil
+		}
+	}
+	return c.markOpaqueStringField(thread, "previous_message_id", false, true)
+}
+
+// walkClaudeDiagnostics admits the request diagnostics object, which only
+// names the previous response.
+func walkClaudeDiagnostics(c *collector, root *node) error {
+	diagnostics, present, err := c.field(root, "diagnostics")
+	if err != nil || !present || diagnostics.kind == payload.KindNull {
+		return err
+	}
+	if diagnostics.kind != payload.KindObject {
+		return c.shape(diagnostics, "object or null", "diagnostics")
+	}
+	if err = c.unique(diagnostics, "previous_message_id"); err != nil {
+		return err
+	}
+	return c.markOpaqueStringField(diagnostics, "previous_message_id", false, true)
 }

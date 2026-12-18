@@ -71,7 +71,7 @@ in-memory mapping so that it can restore values in the response; see
 |---|---|---|
 | `openai` | Chat Completions | message text, multipart text, legacy/current function arguments, tool-role output, function descriptions and parameter schemas; validated OpenRouter `reasoning`/`reasoning_content`/`reasoning_details` replay remains opaque and byte-preserved |
 | `openai-response` | Responses | instructions, input/replay text, prompt variables, Responses Lite `additional_tools`, function/custom/namespace/tool-search/web-search definitions, current tool history, function descriptions and input/output schemas, text-format schemas, and encoded Codex turn metadata |
-| `claude` | Anthropic Messages | top-level system, message text, `tool_use.input`, string/structured `tool_result.content`, tool descriptions and input schemas |
+| `claude` | Anthropic Messages | top-level system, message text (including mid-conversation `role: "system"` entries), `tool_use.input`, string/structured `tool_result.content`, tool descriptions and input schemas (root `tools` and inline `tool_addition` blocks), and the auto mode `safeguards[].classifier_context` data (see below) |
 | `gemini` | Gemini GenerateContent | system/content text, function arguments/results, executable code/results, display names, function descriptions and parameter/response schemas |
 | `interactions` | Interactions | system instruction, nested input/steps/content, function input/output, tool descriptions and schemas |
 | `gemini-cli` | Interactions compatibility alias | same handling as `interactions` |
@@ -87,6 +87,43 @@ inspected rather than causing a compatibility 422; known flat transport IDs
 remain opaque.
 Unsupported Responses root-tool variants are rejected rather than forwarded
 opaquely.
+
+### Claude Code auto mode server-side review
+
+Claude Code auto mode asks the Messages API to review dangerous tool calls on
+the server: it sends `anthropic-beta: dangerous-tool-use-2026-09-03` with a
+top-level `safeguards` array, and the API answers with `safeguard_results`
+keyed by tool-use ID. If a gateway rejects or changes that pair, Claude Code
+turns the server review off for the session (`/status` → **Auto mode server**).
+
+The plugin admits this pair without forwarding it opaquely. Inside
+`safeguards[].classifier_context`:
+
+- review controls stay byte-exact: the entry `type` (only
+  `dangerous_tool_use` is admitted), the version `v`, boolean flags, and
+  `permission_mode`/`platform` when they hold a known value (any other value
+  is inspected instead of trusted);
+- `prior_turn_context[].tool_use_ids` stay byte-exact so verdicts keep pairing
+  with `tool_use.id`/`tool_result.tool_use_id`;
+- everything else is classifier data and is inspected like conversation
+  text: working directories, `user_identity`, `git_state`, `rule_roots`,
+  `trusted_directories`, permission `rules`, the `auto_mode` prose copied from
+  `settings.autoMode` (which can quote credentials), `classifier_facts`,
+  `text_provenance`, `events`, `chrome_navigation`, `mcp_allow_rules_exact`,
+  and the nested `prior_turn_context[].context`.
+
+A secret that appears both in the conversation and in the classifier context
+is replaced by the same token in both places. Any other string-bearing member
+of `safeguards` still fails closed with 422. The headers are never modified,
+and in tokenize mode the response restore only rewrites token-shaped string
+values, so `safeguard_results`, tool-use IDs, and thinking signatures in
+streaming and non-streaming responses are delivered unchanged.
+
+The walker also admits the related Claude Code request members: per-turn
+`output_config` (`effort`, `timing.now`) and `clear_at` on messages,
+message-level `cache_control` and its `scope`, `tool_reference` tool-search
+results, `tool_addition`/`tool_removal` blocks, the advisor tool `model`, and
+the root `thread` and `diagnostics` objects.
 
 ### Structured credential fields
 
@@ -243,7 +280,10 @@ positive.
   resending the request body and chunk history with every stream chunk. On an
   older Host it still works, at the negotiated schema, with that per-chunk
   overhead. No other mode changes the registration.
-- The plugin is compiled against CLIProxyAPI SDK v7.2.157. A release must not be
+- The plugin is compiled against CLIProxyAPI SDK v7.2.157 and runs unchanged on
+  CLIProxyAPI v8.1.31: native ABI 1 is unchanged, the v8 Host accepts schema 2
+  and 5, and it still delivers request bodies, response bodies and stream
+  chunks to plugins below schema 7. A release must not be
   published until its manifest records the exact official Host image and digest
   used by the isolated integration gate.
 - Go 1.26 and CGO when building from source.
@@ -649,6 +689,20 @@ response. `on_error: passthrough` explicitly disables error termination:
 
 Error bodies use protocol-appropriate generic envelopes and contain no matched
 request values.
+
+An `unsupported_shape` block is logged with value-free diagnostics so an
+operator can identify a new protocol field without seeing request content:
+
+- `issue_paths`: up to four exact paths;
+- `issue_fields`: up to eight distinct paths across all issues, with array
+  indices generalized to `[*]`;
+- `issue_reasons`: counts per fixed category: `no_disposition` (a string in a
+  field the walker does not know), `unknown_type` (an unknown type/role value),
+  `not_admitted` (a recognized but rejected or malformed construct).
+
+Path keys are printed only when they belong to the fixed protocol vocabulary
+(for example `safeguards`, `classifier_context`, `output_config`); any other
+key, such as a tool argument name, prints as `<redacted>`. Values never appear.
 
 ## Trust boundaries and limitations
 
